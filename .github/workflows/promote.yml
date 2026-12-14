@@ -1,0 +1,144 @@
+name: Promote
+
+# Fast-forwards production to a commit on dev, dev's newest by default. production only ever moves this way, so it holds
+# exactly the commits CI checked on dev, never one of its own, and promotion needs no merge commit. Run it from the
+# Actions tab (Promote, Run workflow) or with `gh workflow run promote.yml -R anomalyco/opencode-console-cli`; add
+# `-f dry_run=true` to run every check without moving production.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit on dev to promote (blank for dev's newest)
+        required: false
+        default: ""
+      dry_run:
+        description: Run every check but leave production where it is
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      # Only admins and maintainers could merge into production before (the production: maintainers merge ruleset).
+      - name: Require a promoter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          role="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .role_name)"
+          case "$role" in
+            maintain | admin) ;;
+            *) echo "::error::$ACTOR ($role) can't promote: only maintain, admin can."; exit 1 ;;
+          esac
+      - name: Resolve the commit
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/${INPUT_SHA:-dev}" --jq .sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: dev
+          persist-credentials: false
+      - name: Require production to fast-forward to the commit
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # The checkout is shallow: deepen dev and production until git finds the commit and where production meets
+          # it. A fetch without --depth would download the whole history.
+          refspecs=(+refs/heads/dev:refs/remotes/origin/dev +refs/heads/production:refs/remotes/origin/production)
+          found() { git cat-file -e "$SHA^{commit}" 2> /dev/null && git merge-base origin/production origin/dev > /dev/null; }
+          for depth in 50 200 1000; do
+            git fetch --no-tags --quiet --depth="$depth" origin "${refspecs[@]}"
+            if found; then break; fi
+          done
+          if ! found && [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --no-tags --quiet --unshallow origin "${refspecs[@]}"
+          fi
+          if ! git merge-base --is-ancestor "$SHA" origin/dev; then
+            echo "::error::$SHA isn't on dev. Only dev is promoted: get the change onto dev first."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor origin/production "$SHA"; then
+            echo "::error::production has commits $SHA doesn't, so it can't fast-forward. Get them onto dev, then promote again."
+            git log --oneline "$SHA..origin/production"
+            exit 1
+          fi
+          count="$(git rev-list --count "origin/production..$SHA")"
+          {
+            echo "### Promoting ${SHA:0:9}: $count commit(s)"
+            git log --format='- %h %s' "origin/production..$SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # CI's runs for the push to dev that made the commit: the checks the promotion PR required. Waits for a run still in
+      # progress.
+      - name: Require Checks on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 60); do
+            waiting=0
+            for name in "Checks"; do
+              result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" -f check_name="$name" -f app_id=15368 -f filter=latest \
+                --jq '[.check_runs[] | .conclusion // .status] | if length == 0 then "missing" elif all(. == "success" or . == "skipped" or . == "neutral") then "success" elif any(. == "queued" or . == "in_progress" or . == "waiting" or . == "pending" or . == "requested") then "running" else map(select(. != "success" and . != "skipped" and . != "neutral")) | first end')"
+              case "$result" in
+                success) ;;
+                running) waiting=1 ;;
+                # A push's checks can take a moment to appear.
+                missing) if ((attempt <= 10)); then waiting=1; else echo "::error::$SHA has no $name run. Promote a commit CI checked."; exit 1; fi ;;
+                *) echo "::error::$name is $result on $SHA. Promote a commit CI passed."; exit 1 ;;
+              esac
+            done
+            if ((waiting == 0)); then exit 0; fi
+            sleep 30
+          done
+          echo "::error::CI didn't finish on $SHA within 30 minutes."
+          exit 1
+
+  promote:
+    name: Fast-forward production
+    needs: check
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # The promote environment's deploy key is what the production rulesets let through, and only runs on dev can read
+    # it.
+    environment: promote
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          ssh-key: ${{ secrets.PROMOTE_DEPLOY_KEY }}
+          # git needs production's history to see the push is a fast-forward: all commits, no files.
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: .github
+      - name: Fast-forward production
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # No --force: anything but a fast-forward is refused, so a production that moved since the check fails here.
+          git push origin "$SHA:refs/heads/production"
+          echo "production is now [\`${SHA:0:9}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$SHA)." >> "$GITHUB_STEP_SUMMARY"

@@ -39,7 +39,10 @@ release. `required` moves every install regardless of `rollout_percent`; use it 
    `npm view @opencode/console@<version> dist.attestations` shows its provenance, and tag `v<version>` exists.
 
 `production` doesn't take part in releases. It holds the installers `raw.githubusercontent.com` serves (see
-[The installers](#the-installers)), and reaches `dev` through the promotion pull request.
+[The installers](#the-installers)), and moves only by a fast-forward to a commit on `dev`: run the
+Promote workflow (`gh workflow run promote.yml -R anomalyco/opencode-console-cli`), which checks that `Checks` passed on
+the commit and pushes it to `production` with the `promote` environment's deploy key. Pull requests into `production`
+can't be merged.
 
 ## Halt or roll back
 
@@ -103,7 +106,7 @@ back. On a member's machine, a build whose hooks crash three times in a row also
   provenance only from a public repository.
 - Changes to `.github/` need a review from a code owner in `.github/CODEOWNERS` (the `code owners` ruleset, on `dev`
   and `production`). Repository admins may skip that review when they merge a pull request. Required `Checks` and the
-  merge methods (squash into `dev`, a merge commit into `production`) apply to everyone, admins included.
+  squash merge method into `dev` apply to everyone, admins included. `production` only moves through Promote.
 - The `.github maintainer-only` push ruleset only applies while the repository is private. GitHub turns push rulesets
   off when a repository becomes public, so don't count on it afterwards.
 - Anyone who can dispatch workflows can release the commit on `dev`. Anyone with write access can rerun a run's

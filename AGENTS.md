@@ -61,6 +61,6 @@ Node bundle (`script/build.ts`) and as eleven signed standalone binaries (`scrip
 Pull requests squash-merge into `dev`, and every push to `dev` publishes a dev build. Stable and beta are dispatched
 on `dev` with a bump (`patch` by default, `minor` or `major`) of the latest `vX.Y.Z` tag; see `RELEASING.md`. Nothing
 commits a version back, so `package.json`'s version isn't the release's. `dev` reaches `production`, which serves the
-installers, through the promotion pull request, merged with a merge commit. Changes under `.github/` need a code
-owner's review, which repository admins may skip when merging a pull request; required `Checks` and the merge methods
-apply to everyone, and only admins and maintainers may merge into `production`.
+installers, by a fast-forward: run the Promote workflow (`gh workflow run promote.yml`), never a pull request.
+Changes under `.github/` need a code owner's review, which repository admins may skip when merging a pull request; required `Checks` and the merge methods
+apply to everyone, and only admins and maintainers may promote to `production`.
