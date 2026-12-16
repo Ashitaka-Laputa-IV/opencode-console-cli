@@ -40,6 +40,9 @@ const parsed = parseArgs({
     public: { type: "boolean" },
     build: { type: "boolean" },
     since: { type: "string" },
+    port: { type: "string" },
+    upstream: { type: "string" },
+    catalog: { type: "string" },
   },
 })
 const command = parsed.positionals[0]
@@ -57,6 +60,7 @@ const VENDOR_SIGN_IN = ["claude-code", "codex", "hermes", "openclaw"]
 const commands: Record<string, () => Promise<number>> = {
   artifact,
   check,
+  "codex-gateway": codexGateway,
   hook,
   login,
   logout,
@@ -567,6 +571,26 @@ async function signIn() {
       `Couldn't fetch the workspace config: ${message(result.error)}. Run the command again to retry.\n`,
     )
   return credential
+}
+
+/** Runs the local Codex gateway: a display catalog plus effort rewriting for OpenCode Go models. */
+async function codexGateway() {
+  const port = Number(flag("port") ?? 17890)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    process.stderr.write("--port must be an integer between 0 and 65535\n")
+    return 1
+  }
+  const { CodexGateway } = await import("./codex-gateway")
+  const running = await CodexGateway.serve({
+    port,
+    upstream: flag("upstream") ?? "https://opencode.ai/inference/openai/v1",
+    catalogURL: flag("catalog") ?? "https://opencode.ai/console/api/v2/codex/models",
+  })
+  process.stdout.write(
+    `Codex gateway listening on ${running.url}\nSet model_provider base_url to ${running.url} and model_catalog_url to ${running.url}/models.\n`,
+  )
+  await new Promise(() => {})
+  return 0
 }
 
 /**

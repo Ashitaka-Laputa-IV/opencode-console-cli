@@ -52,6 +52,19 @@ npx @opencode/console setup codex
 Setup writes Codex's `~/.codex/config.toml` and `hooks.json` (or those in `CODEX_HOME`) and approves its policy hooks,
 so Codex runs them without asking in `/hooks`.
 
+### Reasoning-effort gateway for Codex
+
+Codex Desktop renders some OpenCode Go reasoning levels differently from the Console catalog (for example it drops
+`max`). Run the local gateway when you need the full ladder:
+
+```sh
+npx @opencode/console codex-gateway --port 17890
+```
+
+Then point Codex's `opencode-console` provider `base_url` at `http://127.0.0.1:17890` and its `model_catalog_url` at
+`http://127.0.0.1:17890/models`. The gateway serves a display catalog for the frontend and rewrites
+`reasoning_effort` back to each model's real OpenCode Go level before forwarding to the Console gateway.
+
 ## Use only OpenCode Go models
 
 ```sh
