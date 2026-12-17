@@ -1813,12 +1813,25 @@ async function ensureCodexGateway() {
   if (await listening()) return
   const entry = process.argv[1]
   if (!entry) return
-  spawn(process.execPath, [entry, "codex-gateway", "--port", String(port)], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    env: process.env,
-  }).unref()
+  const launch =
+    process.platform === "win32"
+      ? (() => {
+          const vbs = path.join(os.homedir(), ".local", "share", "opencode-console", "start-gateway.vbs")
+          return existsSync(vbs)
+            ? { command: "wscript.exe", args: ["//B", "//Nologo", vbs] }
+            : undefined
+        })()
+      : undefined
+  if (launch) {
+    spawn(launch.command, launch.args, { detached: true, stdio: "ignore", windowsHide: true, env: process.env }).unref()
+  } else {
+    spawn(process.execPath, [entry, "codex-gateway", "--port", String(port)], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env: process.env,
+    }).unref()
+  }
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 150))
     if (await listening()) return
