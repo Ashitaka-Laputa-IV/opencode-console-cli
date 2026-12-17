@@ -628,11 +628,18 @@ function keyValues(desired: Desired): Record<string, unknown> {
  */
 function providerTable(desired: Desired) {
   const models = desired.models!
+  const gateway = (
+    process.env.OPENCODE_CODEX_GATEWAY ??
+    ConsoleStore.read(path.join(os.homedir(), ".local", "share", "opencode-console", "gateway")) ??
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "")
   return {
     name: "OpenCode Console",
-    base_url: models.baseURL,
+    base_url: gateway ?? models.baseURL,
     wire_api: "responses",
-    model_catalog_url: models.catalogURL,
+    model_catalog_url: gateway ? `${gateway}/models` : models.catalogURL,
     http_headers: { "x-opencode-plugin": `opencode-console/${version}` },
     auth: {
       command: desired.command[0],
