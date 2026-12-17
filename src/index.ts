@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -1782,7 +1782,51 @@ async function handOff() {
  * `apiKeyHelper`. With `--json`, `{"access_token":"…","expires_in":<seconds>}`, for helpers that cache a token as long
  * as it says it lasts, as Hermes's `key_cmd` does (a key has no expiry, so it says none).
  */
+/** Starts the local gateway when the stored gateway URL is configured and its port isn't listening yet. */
+async function ensureCodexGateway() {
+  const file = path.join(os.homedir(), ".local", "share", "opencode-console", "gateway")
+  if (!existsSync(file)) return
+  const raw = readFileSync(file, "utf8").trim()
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return
+  }
+  const host = url.hostname || "127.0.0.1"
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80))
+  const net = await import("node:net")
+  const listening = () =>
+    new Promise<boolean>((resolve) => {
+      const socket = net.connect({ host, port })
+      socket.setTimeout(300)
+      socket.once("connect", () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => resolve(false))
+      socket.once("timeout", () => {
+        socket.destroy()
+        resolve(false)
+      })
+    })
+  if (await listening()) return
+  const entry = process.argv[1]
+  if (!entry) return
+  spawn(process.execPath, [entry, "codex-gateway", "--port", String(port)], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    env: process.env,
+  }).unref()
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    if (await listening()) return
+  }
+}
+
 async function token() {
+  await ensureCodexGateway()
   const { ConsoleStore } = await import("./store")
   const { ConsoleCredentials } = await import("./credentials")
   const credential = await withConsole(ConsoleCredentials.fresh(ConsoleStore.make()))
